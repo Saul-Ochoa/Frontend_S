@@ -1,0 +1,30 @@
+# Core de análisis y cálculo numérico
+numpy>=2.1.0
+pandas>=2.2.3
+scipy>=1.14.1
+
+# Visualización
+matplotlib>=3.9.2
+seaborn>=0.13.2
+
+# Soporte para notebooks (.ipynb)
+ipykernel>=6.29.5
+
+
+# Conexión a PostgreSQL y variables de entorno
+SQLAlchemy>=2.0.36
+psycopg2-binary>=2.9.10
+python-dotenv>=1.0.1
+# src/common.py conecta con el driver psycopg 3 ("postgresql+psycopg")
+psycopg[binary]>=3.1
+
+# Visualización interactiva (auditoría por activo)
+plotly>=5.24
+nbformat>=5.10
+
+# Grafo de ontología (Neo4j 5 Community) y calendario de sesiones (scripts/generate_calendar.py)
+neo4j>=5.20
+exchange_calendars>=4.5
+
+# Tests (python -m pytest tests -q -rs)
+pytest>=8.0

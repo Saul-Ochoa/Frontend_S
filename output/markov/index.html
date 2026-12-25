@@ -1,0 +1,28 @@
+<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">
+<title>Análisis de Modelos Markov</title><style>
+body{font-family:Inter,Segoe UI,Arial,sans-serif;color:#191919;max-width:1240px;margin:28px auto;padding:0 20px}
+h1{margin:0 0 4px;font-size:26px} .sub{color:#666;margin:0 0 6px}
+.tag{display:inline-block;background:#eaf2fd;color:#1757ac;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600;margin-right:6px}
+.warn{background:#fff6e0;border-left:4px solid #fbb315;padding:8px 12px;border-radius:4px;margin:10px 0;font-size:14px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:10px;margin:16px 0}
+.kpi{border:1px solid #e3e3e3;border-radius:10px;padding:10px 14px}
+.kpi .v{font-size:22px;font-weight:600} .kpi .l{color:#666;font-size:12.5px}
+.verdicts{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:10px;margin-bottom:8px}
+.verdict{background:#f6f8fb;border-left:4px solid #257de0;padding:9px 13px;border-radius:4px;font-size:14px}
+table{border-collapse:collapse;font-size:13px} td,th{border-bottom:1px solid #eee;padding:5px 10px;text-align:left}
+footer{color:#888;font-size:12px;margin-top:20px;border-top:1px solid #eee;padding-top:10px}
+a{color:#1757ac}
+</style></head><body>
+<span class="tag">Markov</span><span class="tag">Shadow</span>
+<h1>Análisis de Modelos Markov</h1>
+<p class="sub">Generado 2026-12-23 00:22 · esquema markov · MSGARCH (volatilidad) y régimen de precios
+· <a href="reportes_por_activo/index.html">dashboards por activo →</a></p>
+<h3>Gráficos</h3><ul><li><a href="vol_pronosticada_vs_realizada.html">vol_pronosticada_vs_realizada.html</a></li><li><a href="vol_probabilidad_regimen.html">vol_probabilidad_regimen.html</a></li><li><a href="vol_calibracion_por_activo.html">vol_calibracion_por_activo.html</a></li><li><a href="regimen_precio_matriz_confusion.html">regimen_precio_matriz_confusion.html</a></li><li><a href="regimen_precio_vs_persistencia.html">regimen_precio_vs_persistencia.html</a></li><li><a href="regimen_precio_timeline.html">regimen_precio_timeline.html</a></li></ul>
+<h3>Volatilidad (MSGARCH)</h3>
+<table><tr><th>Activo</th><th>Modelo</th><th>r²/σ² (ideal 1)</th><th>Excedencias ±1.96σ (ideal ≈5%)</th>
+<th>Calibración</th><th>¿Mejora vol. hist. 20d?</th><th>Acierto régimen modelo / persistencia</th></tr><tr><td><b>AAPL</b></td><td>MSGARCH eGARCH(1,1)</td><td>0.76</td><td>4.5%</td><td>sobreestima la volatilidad (bandas demasiado anchas)</td><td>sí</td><td>95.5% / 95.5%</td></tr><tr><td><b>AMZN</b></td><td>MSGARCH sGARCH(1,1)</td><td>1.07</td><td>6.2%</td><td>bien calibrado</td><td>no</td><td>86.2% / 84.6%</td></tr><tr><td><b>BAP</b></td><td>MSGARCH sGARCH(1,1)</td><td>1.03</td><td>4.9%</td><td>bien calibrado</td><td>sí</td><td>97.6% / 97.6%</td></tr><tr><td><b>EPU</b></td><td>MSGARCH sGARCH(1,1)</td><td>1.25</td><td>6.5%</td><td>bien calibrado</td><td>no</td><td>89.1% / 89.1%</td></tr><tr><td><b>GOOGL</b></td><td>MSGARCH eGARCH(1,1)</td><td>1.64</td><td>6.9%</td><td>subestima la volatilidad (la realidad se mueve más de lo pronosticado)</td><td>sí</td><td>96.6% / 94.8%</td></tr><tr><td><b>META</b></td><td>MSGARCH eGARCH(1,1)</td><td>0.86</td><td>4.7%</td><td>bien calibrado</td><td>no</td><td>78.1% / 70.3%</td></tr><tr><td><b>MSFT</b></td><td>MSGARCH eGARCH(1,1)</td><td>1.04</td><td>3.3%</td><td>bien calibrado</td><td>sí</td><td>53.3% / 53.3%</td></tr><tr><td><b>NVDA</b></td><td>MSGARCH eGARCH(1,1)</td><td>1.31</td><td>6.7%</td><td>subestima la volatilidad (la realidad se mueve más de lo pronosticado)</td><td>sí</td><td>96.7% / 96.7%</td></tr><tr><td><b>ORCL</b></td><td>MSGARCH sGARCH(1,1)</td><td>1.42</td><td>15.6%</td><td>subestima la volatilidad (la realidad se mueve más de lo pronosticado)</td><td>no</td><td>82.2% / 80.0%</td></tr><tr><td><b>PLTR</b></td><td>MSGARCH sGARCH(1,1)</td><td>0.83</td><td>3.6%</td><td>bien calibrado</td><td>sí</td><td>96.4% / 92.9%</td></tr><tr><td><b>QQQ</b></td><td>MSGARCH eGARCH(1,1)</td><td>1.36</td><td>12.3%</td><td>subestima la volatilidad (la realidad se mueve más de lo pronosticado)</td><td>sí</td><td>89.5% / 87.7%</td></tr><tr><td><b>SPY</b></td><td>MSGARCH eGARCH(1,1)</td><td>1.43</td><td>8.9%</td><td>subestima la volatilidad (la realidad se mueve más de lo pronosticado)</td><td>sí</td><td>97.8% / 95.6%</td></tr></table>
+<h3>Régimen de precios</h3>
+<table><tr><th>Activo</th><th>Exactitud</th><th>Persistencia</th><th>Exactitud balanceada</th>
+<th>% días que pronostica cambio</th><th>Cambios acertados</th></tr><tr><td><b>AAPL</b></td><td>91.5%</td><td>91.5%</td><td>92.1%</td><td>0%</td><td>0/4</td></tr><tr><td><b>BAP</b></td><td>85.7%</td><td>85.7%</td><td>85.0%</td><td>0%</td><td>0/4</td></tr><tr><td><b>EPU</b></td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>0%</td><td>0/0</td></tr><tr><td><b>GOOGL</b></td><td>97.6%</td><td>97.6%</td><td>98.4%</td><td>0%</td><td>0/1</td></tr><tr><td><b>META</b></td><td>93.8%</td><td>93.8%</td><td>81.6%</td><td>0%</td><td>0/2</td></tr><tr><td><b>MSFT</b></td><td>85.7%</td><td>85.7%</td><td>86.2%</td><td>0%</td><td>0/6</td></tr><tr><td><b>NVDA</b></td><td>97.6%</td><td>97.6%</td><td>97.9%</td><td>0%</td><td>0/1</td></tr><tr><td><b>ORCL</b></td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>0%</td><td>0/0</td></tr><tr><td><b>QQQ</b></td><td>100.0%</td><td>100.0%</td><td>100.0%</td><td>0%</td><td>0/0</td></tr><tr><td><b>SPY</b></td><td>97.3%</td><td>97.3%</td><td>97.6%</td><td>0%</td><td>0/1</td></tr></table>
+<footer>Los regímenes "realizados" son el posterior filtrado del propio modelo en la sesión siguiente, no una etiqueta
+externa de mercado. Ver Readme.md.</footer></body></html>

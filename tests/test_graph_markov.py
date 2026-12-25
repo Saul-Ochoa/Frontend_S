@@ -14,6 +14,7 @@ import sys
 from collections import Counter, defaultdict
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -167,6 +168,25 @@ def _issue_codes(report):
     return Counter(i.code for i in report.issues)
 
 
+@pytest.fixture(scope="module")
+def esperado(analysis, scope):
+    """Conteos esperados calculados desde ``run_analysis`` de la misma corrida (no literales: la base crece)."""
+    vol, price = analysis.vol, analysis.price
+    in_vol = vol["ticker"].isin(scope.tickers_for("markov_vol"))
+    in_reg = price["ticker"].isin(scope.tickers_for("markov_regime"))
+    v, p = vol[in_vol], price[in_reg]
+    ffd, evd = p["forecast_for_date"].notna(), p["evaluation_date"].notna()
+    return SimpleNamespace(
+        vol_champions=len(v), vol_benchmarks=int(v["bench_vol"].notna().sum()),
+        vol_sin_bench=int(v["bench_vol"].isna().sum()),                     # = hueco de V5 (a.vol[bench_vol.isna()])
+        vol_con_retorno=int((v["is_evaluated"].astype(bool) & v["realized_return"].notna()).sum()),
+        reg_champions=len(p),
+        reg_fuentes={"forecast_for_date": int(ffd.sum()), "evaluation_date": int((~ffd & evd).sum()),
+                     "none": int((~ffd & ~evd).sum())},
+        reg_sin_fecha_origen=Counter(p.loc[~ffd & ~evd, "record_origin"]),
+    )
+
+
 def _champions(rows, sub):
     return [p for p in rows.forecast_props(sub) if p["role"] == "champion"]
 
@@ -184,26 +204,27 @@ def test_reporte_sin_errores(built):
     assert sum(report.rows_excluded.values()) == 0
 
 
-def test_conteos(analysis, built, scope):
+def test_conteos(analysis, built, esperado):
     rows, report = built
-    in_vol = analysis.vol["ticker"].isin(scope.tickers_for("markov_vol"))
-    in_reg = analysis.price["ticker"].isin(scope.tickers_for("markov_regime"))
     assert report.rows_source == {"markov_vol": len(analysis.vol), "markov_regime": len(analysis.price)}
-    assert len(_champions(rows, "markov_vol")) == int(in_vol.sum()) == 659
-    assert len(_champions(rows, "markov_regime")) == int(in_reg.sum()) == 531
-    assert len(_benchmarks(rows, "markov_vol")) == int(analysis.vol.loc[in_vol, "bench_vol"].notna().sum()) == 638
-    assert len(_benchmarks(rows, "markov_regime")) == 531
+    assert len(_champions(rows, "markov_vol")) == esperado.vol_champions > 0
+    assert len(_champions(rows, "markov_regime")) == esperado.reg_champions > 0
+    assert len(_benchmarks(rows, "markov_vol")) == esperado.vol_benchmarks
+    assert len(_benchmarks(rows, "markov_regime")) == esperado.reg_champions    # persistence: uno por campeón
     assert sum(report.expected.values()) == len(rows.forecast_props())
 
 
-def test_tickers_y_modelos(built):
+def test_tickers_y_modelos(built, scope):
     rows, _ = built
     vol_t = {p["ticker"] for p in rows.forecast_props("markov_vol")}
     reg_t = {p["ticker"] for p in rows.forecast_props("markov_regime")}
-    assert len(vol_t) == 12 and len(reg_t) == 10
-    assert vol_t - reg_t == {"AMZN", "PLTR"}
+    assert vol_t == set(scope.tickers_for("markov_vol")) and reg_t == set(scope.tickers_for("markov_regime"))
+    assert vol_t - reg_t == {"AMZN", "PLTR"}                                 # alcance (config), no datos
     assert "BTC-USD" not in vol_t | reg_t
-    assert len(rows.vol_models) == 24 and len(rows.regime_models) == 20
+    # cada model_id usado por un pronóstico existe como :Model y no hay modelos huérfanos
+    assert {m["model_id"] for m in rows.vol_models} == {p["model_id"] for p in rows.forecast_props("markov_vol")}
+    assert {m["model_id"] for m in rows.regime_models} == {p["model_id"] for p in rows.forecast_props("markov_regime")}
+    assert len(rows.models) == len(rows.vol_models) + len(rows.regime_models)
     assert all(m["props"]["family"] for m in rows.models)
 
 
@@ -237,50 +258,52 @@ def test_r8b_colisiones_por_fecha_reportada(built):
     assert max(canon.values()) == 1                                           # con el destino canónico, ninguna
 
 
-def test_r10_sin_fecha_reportada(built):
+def test_r10_sin_fecha_reportada(built, esperado):
     rows, report = built
+    n = esperado.reg_fuentes["none"]                                         # sin forecast_for_date ni evaluation_date
     missing = [p for p in rows.forecast_props() if "REPORTED_MISSING" in p["date_flags"] and p["role"] == "champion"]
-    assert len(missing) == 82 and all(p["branch"] == "markov_regime" for p in missing)
+    assert len(missing) == n > 0 and all(p["branch"] == "markov_regime" for p in missing)
     assert all(p["target_reported"] is None and p["target_reported_source"] == "none" and not p["is_evaluated"]
                for p in missing)
-    assert Counter(p["record_origin"] for p in missing) == {"BACKFILL": 75, "LIVE": 7}
+    assert Counter(p["record_origin"] for p in missing) == esperado.reg_sin_fecha_origen
     ids = {p["id"] for p in missing}
     assert all(e["props"]["outcome"] == "PENDING" for e in rows.regime_edges if e["from_id"] in ids)
-    assert _issue_codes(report)["REPORTED_MISSING"] == 82
+    assert _issue_codes(report)["REPORTED_MISSING"] == n
 
 
-def test_trampa1_fuentes_de_fecha(built):
+def test_trampa1_fuentes_de_fecha(built, esperado):
     rows, _ = built
     vol_src = Counter(p["target_reported_source"] for p in rows.forecast_props("markov_vol"))
     assert set(vol_src) <= {"forecast_for_date", "none"}
-    assert vol_src == {"forecast_for_date": 659 + 638}
+    assert vol_src == {"forecast_for_date": esperado.vol_champions + esperado.vol_benchmarks}
     reg_src = Counter(p["target_reported_source"] for p in _champions(rows, "markov_regime"))
-    assert reg_src == {"forecast_for_date": 307, "evaluation_date": 142, "none": 82}
+    assert reg_src == esperado.reg_fuentes                                   # forecast_for_date → evaluation_date → none
 
 
-def test_assetday_compartido(built):
+def test_assetday_compartido(built, esperado):
     rows, report = built
     keys = [d["key"] for d in rows.assetdays]
-    assert len(keys) == len(set(keys)) == 675
+    assert len(keys) == len(set(keys))
     vol_keys = {s["assetday_key"] for s in rows.vol_structure}
     reg_keys = {s["assetday_key"] for s in rows.regime_structure}
     assert set(keys) == vol_keys | reg_keys and len(vol_keys & reg_keys) > 0
     assert all("close" not in d["props"] and "return_log_vol" not in d["props"] for d in rows.assetdays)
-    assert sum("return_log_pct" in d["props"] for d in rows.assetdays) == 647
+    # return_log_pct solo de campeones markov_vol evaluados con retorno realizado
+    assert sum("return_log_pct" in d["props"] for d in rows.assetdays) == esperado.vol_con_retorno
     assert _issue_codes(report)["ASSETDAY_RETURN_CONFLICT"] == 0
 
 
-def test_aristas(built):
+def test_aristas(built, esperado):
     rows, _ = built
     by_id = {p["id"]: p for p in rows.forecast_props()}
-    assert len(rows.vol_edges) == 638 and len(rows.regime_edges) == 531
+    assert len(rows.vol_edges) == esperado.vol_benchmarks and len(rows.regime_edges) == esperado.reg_champions
     for e in rows.vol_edges + rows.regime_edges:
         f, b = by_id[e["from_id"]], by_id[e["to_id"]]
         assert f["role"] == "champion" and b["role"] == "benchmark" and f["branch"] == b["branch"]
         assert (f["ticker"], f["made_on"], f["target_date"]) == (b["ticker"], b["made_on"], b["target_date"])
         assert e["props"]["outcome_reason"] is None                           # nunca se fuerza el empate
     sin_bench = {p["id"] for p in _champions(rows, "markov_vol")} - {e["from_id"] for e in rows.vol_edges}
-    assert len(sin_bench) == 21
+    assert len(sin_bench) == esperado.vol_sin_bench                          # a.vol[bench_vol.isna()] en alcance
     # el modelo de régimen predice siempre current_regime: toda arista evaluada empata con persistence
     assert {e["props"]["outcome_raw"] for e in rows.regime_edges if by_id[e["from_id"]]["is_evaluated"]} == {"TIE"}
 
@@ -365,10 +388,10 @@ def test_build_graph_orden_y_conteos(analysis, built, calendario, scope):
     for c, n in driver.writes:
         totales[c] += n
         assert n <= 200
-    assert totales[gm.CYPHER_MODELS] == 44
-    assert totales[gm.CYPHER_ASSETDAYS] == report.assetdays_merged == 675
-    assert report.forecasts_written == 659 + 638 + 531 + 531
-    assert report.edges_evaluated_against == 638 + 531
+    assert totales[gm.CYPHER_MODELS] == len(rows.models)
+    assert totales[gm.CYPHER_ASSETDAYS] == report.assetdays_merged == len(rows.assetdays)
+    assert report.forecasts_written == len(rows.forecast_props())
+    assert report.edges_evaluated_against == len(rows.vol_edges) + len(rows.regime_edges)
     assert any("graph_markov:sanity" in c for c in driver.reads)
     assert "MarkovVolForecast" in gm.CYPHER_FORECASTS["markov_vol"]
     assert "MarkovRegimeForecast" in gm.CYPHER_FORECASTS["markov_regime"]
@@ -411,7 +434,8 @@ def _scalar(driver, db, cypher, **params):
     return records[0][0]
 
 
-def test_carga_real_en_neo4j(neo4j_driver, analysis, calendario, scope):
+def test_carga_real_en_neo4j(neo4j_driver, analysis, built, calendario, scope):
+    rows, _ = built
     db = os.environ.get("TEST_NEO4J_DATABASE", "neo4j")
     neo4j_driver.execute_query("MATCH (n) DETACH DELETE n", database_=db)   # base de test: ~4 000 nodos
     ensure_schema(neo4j_driver, db)
@@ -429,7 +453,8 @@ def test_carga_real_en_neo4j(neo4j_driver, analysis, calendario, scope):
                 _scalar(neo4j_driver, db, "MATCH (d:AssetDay) RETURN count(d)"))
 
     antes = conteos()
-    assert antes == (659 + 638, 531 + 531, 638 + 531, 44, 675)
+    assert antes == (len(rows.forecast_props("markov_vol")), len(rows.forecast_props("markov_regime")),
+                     len(rows.vol_edges) + len(rows.regime_edges), len(rows.models), len(rows.assetdays))
     # R9: 5 tickers con REPORTED_MISMATCH en markov_regime
     assert set(_scalar(neo4j_driver, db, """
         MATCH (f:MarkovRegimeForecast {role: 'champion'}) WHERE 'REPORTED_MISMATCH' IN f.date_flags

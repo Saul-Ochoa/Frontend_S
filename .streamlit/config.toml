@@ -1,0 +1,4 @@
+# Configuración de Streamlit para la app del analista (app/analista.py). Se lee al correr desde la raíz del repo.
+[browser]
+# App local: no mandar estadísticas de uso a Streamlit.
+gatherUsageStats = false

@@ -67,6 +67,8 @@ La Fase 1 del notebook descubrió esta estructura en `volatility.forecast_histor
    > - **En el grafo** se expone como `return_log_vol` en `:AssetDay` (antes se llamaba `return_simple`; se renombró porque el valor nunca fue un retorno simple), junto a `return_log_pct` (Markov, en %). La validación V7 los compara directamente: \|return_log_pct/100 − return_log_vol\| > 5 pb.
    > - **Las 46 filas de V7 son diferencias reales de fuente**, no errores del grafo: 7 tickers desde 2026-11-03. Las mismas fechas se repiten en casi todos los tickers (11-03, 11-27 y 12-08), lo que apunta a días puntuales del pipeline de Volatilidad. Quedan pendientes de investigar por el equipo de datos. El detalle de cada fila (los dos retornos y la diferencia) está en `validation.json` → `issues` con `code = "V7"`. Lista al 2026-12-24:
    >
+   > La tabla de abajo corresponde al corte del 2026-12-24 (46 filas). El conteo actualizado está en `validation.json` de la última corrida.
+   >
    > | Ticker | Filas | Fechas (2026) |
    > | --- | ---: | --- |
    > | AAPL | 7 | 11-03, 11-05, 11-10, 11-27, 12-01, 12-07, 12-22 |

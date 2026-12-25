@@ -28,7 +28,7 @@ log = logging.getLogger(__name__)
 QUERIES_DIR = PROJECT_ROOT / "queries"
 VALIDATIONS_DIR = QUERIES_DIR / "validations"
 SAMPLE_MAX = 20                 # filas de muestra por check en validation.json
-ISSUES_PER_CHECK = 50           # Issue por fila como máximo en cada check
+ISSUES_PER_CHECK = 500          # Issue por fila como máximo en cada check (V7 llegó a 52 el 2026-12-25)
 REL_TOL = 1e-9                  # grafo vs DataFrame
 ABS_TOL = 1e-12
 

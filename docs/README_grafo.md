@@ -123,7 +123,7 @@ Con los datos al 2026-12-24:
 - **Conteos:** `159 :Session · 16 :Asset · 4 :Branch · 45 IN_SCOPE · 21630 :Forecast · 154 :Model · 1186 :AssetDay · 15413 EVALUATED_AGAINST`.
 - **Pronósticos por rama:** ml 703 · markov_vol 1297 · markov_regime 1062 · volatility 18568.
 - **Los 58 WARNING son esperados:**
-  - 46 de V7 (diferencias de retorno entre fuentes, sección 10);
+  - los de V7 (diferencias de retorno entre fuentes; 46 al 2026-12-24, el conteo es variable: sección 10);
   - 5 de R9 y 5 `REPORTED_MISMATCH` de la carga (la anomalía del 2026-10-13 en régimen de precio);
   - 2 de R8b (colisión de fecha reportada en MSFT y NVDA).
 
@@ -190,7 +190,7 @@ Cada corrida escribe en `output/graph/runs/<run_id>/` (unos 3 MB; las corridas v
 | `v3a`–`v3c` | Estructura: AssetDay, modelo y sesión únicos; destino = siguiente sesión; fin de ventana correcto | ERROR | 0 |
 | `v4` | Un solo campeón por (rama, activo, día, horizonte) | ERROR | 0 |
 | `v5` | Campeones evaluados sin benchmark. Solo se admite el hueco conocido de `markov_vol` | ERROR | markov_vol 21, resto 0 |
-| `v7` | Retorno de Markov vs Volatilidad (diferencia > 5 pb) | WARNING | 46 |
+| `v7` | Retorno de Markov vs Volatilidad (diferencia > 5 pb) | WARNING | variable (ver validation.json) |
 | `r8a` / `r8b` | Una sola fecha de pronóstico por destino canónico / por destino reportado | ERROR / WARNING | 0 / 2 |
 | `r9` | Fecha reportada ≠ destino canónico | WARNING | 5 |
 | `r10` | Pronósticos sin fecha reportada | INFO | 82 |
@@ -340,14 +340,14 @@ Están descritos en la sección 10. Recomendaciones:
 
 | Issue | Severidad | Detalle |
 | --- | --- | --- |
-| **V7 = 46 filas** | WARNING | En 46 activos-día el retorno de Markov (`return_log_pct`/100) y el de Volatilidad (`return_log_vol`) difieren en más de 5 pb. Son 7 tickers (AAPL, AMZN, GOOGL, META, MSFT, ORCL y PLTR) desde 2026-11-03. Las fechas se repiten en casi todos (11-03, 11-27, 12-08), lo que apunta a días puntuales del pipeline de Volatilidad. Son **diferencias reales entre las fuentes**, no errores del grafo. Detalle en [docs/auditoria_volatilidad.md](auditoria_volatilidad.md) |
+| **V7 = variable; al 2026-12-25 son 52 filas** | WARNING | Ver `validation.json` de la última corrida para el conteo actualizado y la lista de tickers/fechas (`issues` con `code = "V7"`). Son activos-día donde el retorno de Markov (`return_log_pct`/100) y el de Volatilidad (`return_log_vol`) difieren en más de 5 pb: 7 tickers (AAPL, AMZN, GOOGL, META, MSFT, ORCL y PLTR) desde 2026-11-03. Las fechas se repiten en casi todos (11-03, 11-27, 12-08), lo que apunta a días puntuales del pipeline de Volatilidad. Son **diferencias reales entre las fuentes**, no errores del grafo. Detalle en [docs/auditoria_volatilidad.md](auditoria_volatilidad.md) |
 | **`load_returns()` mezcla log y simple** | Conocido | `volatility_reporting.load_returns()` documenta `ret` como retorno simple, pero `daily_return` es un log-retorno en decimal. Además convierte el respaldo de Markov a simple con `expm1`. Resultado: la serie de RV mezcla log (fuente propia) con simple (respaldo en BAP, EPU, NVDA, QQQ y SPY). El efecto es de orden r²/2 |
 | **`msgarch_shadow_t1` fuera del grafo** | A propósito | Es una vista y no se lee. Tampoco se usa `msgarch_shadow_evaluations.evaluation_date`, que es fecha de procesamiento, no de destino |
 | Anomalía del 2026-10-13 (régimen de precio) | WARNING | 5 pronósticos (GOOGL, MSFT, NVDA, QQQ, SPY) reportan destino 2026-10-15; el canónico es 10-14. Quedan en el AssetDay canónico con `REPORTED_MISMATCH` (R9 = 5, R8b = 2) |
 | 82 pronósticos de régimen sin fecha reportada | INFO | 75 `BACKFILL` que nunca se evalúan y 7 `LIVE` pendientes. Se cargan con `REPORTED_MISSING` (R10) |
 | Hueco de benchmark en `markov_vol` | INFO | 21 campeones evaluados sin vol. histórica comparable: Q2 da `NOT_COMPARABLE` (V5) |
 | El campeón de ML puede cambiar entre corridas | Diseño | Se elige por menor MAPE de toda la ventana, así que Q2 para una fecha pasada puede cambiar de una corrida a otra |
-| Corrección del plan original | — | El plan esperaba Q4 = solo ORCL y V7 = 0. Lo correcto es Q4 = 5 filas (verificado contra los DataFrames de origen) y V7 = 46 |
+| Corrección del plan original | — | El plan esperaba Q4 = solo ORCL y V7 = 0. Lo correcto es Q4 = 5 filas (verificado contra los DataFrames de origen) y V7 > 0 (variable, ver la fila de V7 más arriba) |
 
 ---
 

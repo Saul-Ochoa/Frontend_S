@@ -85,16 +85,17 @@ def test_reporte_sin_errores(built):
     assert sum(report.rows_excluded.values()) == 0
 
 
-def test_conteos_de_pronosticos(analysis, built):
+def test_conteos_de_pronosticos(analysis, built, scope):
+    # Contra el run_analysis de la misma corrida, no contra literales: PostgreSQL crece todos los días.
     rows, report = built
     props = rows.forecast_props()
     modelo = [p for p in props if p["role"] != "benchmark"]
     rw = [p for p in props if p["role"] == "benchmark"]
     pares = analysis.forecasts[["ticker", "information_date"]].drop_duplicates()
-    assert len(modelo) == len(analysis.forecasts) == 352
-    assert len(rw) == len(pares) == 351
-    assert len({p["ticker"] for p in props}) == 7
-    assert report.rows_source == {"ml": 352}
+    assert len(modelo) == len(analysis.forecasts) > 0
+    assert len(rw) == len(pares)                                              # un random walk por (ticker, origen)
+    assert {p["ticker"] for p in props} == set(scope.tickers_for("ml"))
+    assert report.rows_source == {"ml": len(analysis.forecasts)}
     assert sum(report.expected.values()) == len(props)
 
 
@@ -105,7 +106,8 @@ def test_modelos(built):
     assert len(rw_ids) == 7
     assert rw_ids == {benchmark_model_id("ml", t, "random_walk")
                       for t in ("AAPL", "BAP", "GOOGL", "META", "MSFT", "NVDA", "ORCL")}
-    assert len(ids) == 16
+    assert ids == {p["model_id"] for p in rows.forecast_props()}             # ni modelos huérfanos ni faltantes
+    assert len(ids) == len(rows.models)
     assert all(m["props"]["family"] for m in rows.models)
 
 
@@ -232,9 +234,10 @@ def test_build_graph_orden_y_conteos(analysis, built, calendario, scope):
     for c, n in driver.writes:
         totales[c] += n
         assert n <= 100
-    assert totales[graph_ml.CYPHER_MODELS] == len(rows.models) == 16
-    assert totales[graph_ml.CYPHER_FORECASTS] == report.forecasts_written == 703
-    assert totales[graph_ml.CYPHER_EVALUATED_AGAINST] == report.edges_evaluated_against == 352
+    assert totales[graph_ml.CYPHER_MODELS] == len(rows.models)
+    assert totales[graph_ml.CYPHER_FORECASTS] == report.forecasts_written == len(rows.forecast_props())
+    assert totales[graph_ml.CYPHER_EVALUATED_AGAINST] == report.edges_evaluated_against == len(rows.edges)
+    assert len(rows.edges) == len(analysis.forecasts)                         # una arista por pronóstico del modelo
     assert report.assetdays_merged == len(rows.assetdays)
     assert any("graph_ml:sanity" in c for c in driver.reads)
 
@@ -275,7 +278,8 @@ def _scalar(driver, db, cypher, **params):
     return records[0][0]
 
 
-def test_carga_real_en_neo4j(neo4j_driver, analysis, calendario, scope):
+def test_carga_real_en_neo4j(neo4j_driver, analysis, built, calendario, scope):
+    rows, _ = built
     db = os.environ.get("TEST_NEO4J_DATABASE", "neo4j")
     neo4j_driver.execute_query("MATCH (n) DETACH DELETE n", database_=db)   # base de test: ~2 000 nodos
     ensure_schema(neo4j_driver, db)
@@ -293,10 +297,11 @@ def test_carga_real_en_neo4j(neo4j_driver, analysis, calendario, scope):
                 _scalar(neo4j_driver, db, "MATCH (d:AssetDay) RETURN count(d)"))
 
     antes = conteos()
-    assert antes[:3] == (703, 352, 16)
-    assert _scalar(neo4j_driver, db, "MATCH (f:MLForecast) RETURN count(DISTINCT f.ticker)") == 7
+    assert antes == (len(rows.forecast_props()), len(rows.edges), len(rows.models), len(rows.assetdays))
+    n_tickers = len(scope.tickers_for("ml"))
+    assert _scalar(neo4j_driver, db, "MATCH (f:MLForecast) RETURN count(DISTINCT f.ticker)") == n_tickers
     assert _scalar(neo4j_driver, db, "MATCH (m:Model) WHERE m.model_id STARTS WITH 'benchmark|ml|' "
-                                     "RETURN count(m)") == 7
+                                     "RETURN count(m)") == n_tickers
     assert _scalar(neo4j_driver, db, """
         MATCH (f:MLForecast {role: 'champion'})
         WITH f.ticker AS t, f.made_on AS m, count(*) AS n WHERE n > 1

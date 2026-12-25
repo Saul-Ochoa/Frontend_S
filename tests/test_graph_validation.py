@@ -275,7 +275,41 @@ def _checks(outcome):
     return {c.id: c for c in outcome.validation_issues.checks + outcome.reconcile_issues.checks}
 
 
-def test_corridas_publicadas(runs, driver):
+V7_UMBRAL = 0.0005                                          # 5 pb, el mismo de queries/validations/v7.cypher
+
+
+@pytest.fixture(scope="module")
+def esperado(runs):
+    """Totales esperados desde ``build_rows`` sobre los MISMOS run_analysis de la corrida (no literales)."""
+    from src import graph_markov, graph_ml, graph_volatility
+
+    scope = load_scope()
+    calendar = load_calendar(scope.calendar_path(), scope.ticker_calendars())
+    ml, _ = graph_ml.build_rows(runs.analyses["ml"], calendar, scope, "esperado")
+    mk, _ = graph_markov.build_rows(runs.analyses["markov"], calendar, scope, "esperado")
+    vol, _ = graph_volatility.build_rows(runs.analyses["volatility"], calendar, scope, "esperado")
+    props = ml.forecast_props() + mk.forecast_props() + vol.forecast_props()
+    pct = {d["key"]: d["props"]["return_log_pct"] for d in mk.assetdays if "return_log_pct" in d["props"]}
+    lv = {d["key"]: d["props"]["return_log_vol"] for d in vol.assetdays if "return_log_vol" in d["props"]}
+    price = runs.analyses["markov"].price
+    price = price[price["ticker"].isin(scope.tickers_for("markov_regime"))]
+    sin_fecha = price["forecast_for_date"].isna() & price["evaluation_date"].isna()
+    start, end = min(p["made_on"] for p in props), max(p["target_end_date"] for p in props)
+    return SimpleNamespace(
+        forecasts=len(props),
+        por_rama=Counter(p["branch"] for p in props),
+        models=len(ml.models) + len(mk.models) + len(vol.models),
+        assetdays=len({d["key"] for d in ml.assetdays + mk.assetdays + vol.assetdays}),
+        sessions=len(calendar.days_between(start, end)),
+        v5_markov_vol=bg.expected_v5(runs.analyses, scope)["markov_vol"],   # a.vol[bench_vol.isna()] evaluados
+        v7={k for k in pct.keys() & lv.keys() if abs(pct[k] / 100.0 - lv[k]) > V7_UMBRAL},
+        r10=int(sin_fecha.sum()), r10_origen=Counter(price.loc[sin_fecha, "record_origin"]),
+        q5=2 * len(scope.tickers_for("ml")) + 2 * len(scope.tickers_for("markov_vol"))
+           + len(scope.tickers_for("markov_regime")) + 4 * len(scope.tickers_for("volatility")),
+    )
+
+
+def test_corridas_publicadas(runs, driver, esperado):
     for o in runs.outcomes:
         assert o.exit_code == 0 and o.status == "PUBLISHED", [i for i in o.validation_issues if i.severity == "ERROR"]
         doc = json.loads(o.report_path.read_text(encoding="utf-8"))
@@ -286,7 +320,7 @@ def test_corridas_publicadas(runs, driver):
                r.code_version AS cv, r.data_as_of_ml AS ml, r.finished_at IS NOT NULL AS fin""")}
     assert set(run_nodes) == {"graph_test_run1", "graph_test_run2"}           # el borrado no toca los :Run
     for r in run_nodes.values():
-        assert r["status"] == "PUBLISHED" and r["e"] == 0 and r["n"] == 21630 and r["fin"]
+        assert r["status"] == "PUBLISHED" and r["e"] == 0 and r["n"] == esperado.forecasts and r["fin"]
         assert len(r["cv"]) == 64 and r["path"].endswith("validation.json")
 
 
@@ -301,35 +335,46 @@ def test_esquema_online(runs, driver):
     assert all(i["state"] == "ONLINE" for i in idx)
 
 
-def test_totales_del_grafo(runs):
+def test_totales_del_grafo(runs, esperado):
     t = runs.outcomes[-1].totals
-    assert (t["assets"], t["branches"], t["in_scope"], t["excluded_nodes"]) == (16, 4, 45, 0)
-    assert (t["forecasts"], t["models"], t["assetdays"], t["sessions"]) == (21630, 154, 1186, 159)
+    assert (t["assets"], t["branches"], t["in_scope"], t["excluded_nodes"]) == (16, 4, 45, 0)   # config, no datos
+    assert (t["forecasts"], t["models"], t["assetdays"], t["sessions"]) == (
+        esperado.forecasts, esperado.models, esperado.assetdays, esperado.sessions)
 
 
-def test_valores_de_los_checks(runs):
+def test_valores_de_los_checks(runs, driver, esperado):
     c = _checks(runs.outcomes[-1])
     assert all(c[k].passed for k in ("v1", "v2a", "v2b", "s1", "v3a", "v3b", "v3c", "v4", "v5", "r8a", "r10",
                                      "q5_dataframe", "q5_html"))
-    assert "21630" in c["v1"].detail and "'markov_vol': 1297" in c["v1"].detail and "'markov_regime': 1062" in c["v1"].detail
+    n = esperado.forecasts
+    assert f"grafo {n} · esperado {n}" in c["v1"].detail
+    for rama in ("ml", "markov_vol", "markov_regime", "volatility"):
+        assert f"'{rama}': {esperado.por_rama[rama]}" in c["v1"].detail
     assert "16 Asset · 4 Branch · 45 IN_SCOPE" in c["v2a"].detail
-    assert "markov_vol 21 (esperado 21) · otras ramas 0" in c["v5"].detail
-    # V7 log vs log: 46 diferencias reales de fuente (no 43: con la fórmula vieja exp(·)−1, META 11-05, 11-27 y
-    # 12-14 quedaban por debajo de 5 pb por casualidad). WARNING: no impide publicar.
+    gap = esperado.v5_markov_vol
+    assert f"markov_vol {gap} (esperado {gap}) · otras ramas 0" in c["v5"].detail
+    # V7 log vs log: diferencias reales de fuente entre Markov y Volatilidad. WARNING: no impide publicar.
+    # La consulta ya no tiene LIMIT: n_rows es la cantidad real y tiene que coincidir con lo que dan los build_rows
+    # (return_log_pct/100 vs return_log_vol de la misma corrida), y hay una Issue por fila.
+    v7_rows = _rows(driver, runs.db, gval.load_query("v7"))
+    claves = {r["clave"] for r in v7_rows}
+    assert len(claves) == len(v7_rows) and claves == esperado.v7
     v7 = [json.loads(i.detail) for i in runs.outcomes[-1].validation_issues if i.code == "V7"]
-    assert c["v7"].severity == "WARNING" and c["v7"].n_rows == len(v7) == 46
-    assert Counter(r["clave"].split("|")[0] for r in v7) == {"AAPL": 7, "AMZN": 6, "GOOGL": 5, "META": 10, "MSFT": 8,
-                                                             "ORCL": 5, "PLTR": 5}
-    assert min(r["clave"].split("|")[1] for r in v7) == "2026-11-03"
+    assert c["v7"].severity == "WARNING" and c["v7"].n_rows == len(esperado.v7)
+    assert c["v7"].n_rows == len(v7) and {r["clave"] for r in v7} == esperado.v7
+    assert c["v7"].n_rows < gval.ISSUES_PER_CHECK                           # si se acerca al tope, subirlo
+    assert "tope LIMIT" not in c["v7"].detail
+    por_ticker = Counter(k.split("|")[0] for k in esperado.v7)
+    assert str(dict(sorted(por_ticker.items()))) in c["v7"].detail
     assert c["r8b"].n_rows == 2 and {r["activo"] for r in c["r8b"].sample} == {"MSFT", "NVDA"}
     assert c["r9"].n_rows == 5 and {r["activo"] for r in c["r9"].sample} == {"GOOGL", "MSFT", "NVDA", "QQQ", "SPY"}
-    assert sum(r["n"] for r in c["r10"].sample) == 82
-    assert Counter(r["origen"] for r in c["r10"].sample for _ in range(r["n"])) == {"BACKFILL": 75, "LIVE": 7}
+    assert sum(r["n"] for r in c["r10"].sample) == esperado.r10
+    assert Counter(r["origen"] for r in c["r10"].sample for _ in range(r["n"])) == esperado.r10_origen
 
 
-def test_idempotencia(runs):
+def test_idempotencia(runs, esperado):
     a, b = runs.snapshots
-    assert a["v1"] == b["v1"] and len(a["q5"]) == len(b["q5"]) == 112
+    assert a["v1"] == b["v1"] and len(a["q5"]) == len(b["q5"]) == esperado.q5     # filas KPI × activo del alcance
     for x, y in zip(a["q5"], b["q5"]):
         assert (x["rama"], x["activo"], x["indicador"], x["n"]) == (y["rama"], y["activo"], y["indicador"], y["n"])
         assert (x["valor"] is None and y["valor"] is None) or math.isclose(x["valor"], y["valor"], rel_tol=1e-12)

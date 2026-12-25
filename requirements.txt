@@ -26,5 +26,8 @@ nbformat>=5.10
 neo4j>=5.20
 exchange_calendars>=4.5
 
+# App del analista (streamlit run app/analista.py); probada con 1.69 (usa st.card, st.badge y bind="query-params")
+streamlit>=1.69
+
 # Tests (python -m pytest tests -q -rs)
 pytest>=8.0

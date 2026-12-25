@@ -253,6 +253,12 @@ def _in_scope_expected(analysis, scope) -> pd.DataFrame:
              & (f["role"] != gv.ROLE_LONG_HISTORY)]
 
 
+def _rol_esperado(serie) -> str:
+    if serie == gv.SERIES_CHAMP:
+        return "champion"
+    return "challenger" if serie in gv.SERIES_CHALLENGERS else "benchmark"
+
+
 def test_reporte_sin_errores(built):
     _, report = built
     assert report.ok, [i for i in report.issues if i.severity == "ERROR"][:5]
@@ -263,40 +269,57 @@ def test_conteos(analysis, built, scope):
     rows, report = built
     props = rows.forecast_props()
     expected = _in_scope_expected(analysis, scope)
-    assert len(props) == len(expected) == 18568
+    assert len(props) == len(expected) > 0
     assert report.rows_source == {"volatility": len(analysis.forecasts)}
     assert len(analysis.forecasts) - sum(report.rows_excluded.values()) == len(props)
-    assert {k: v for k, v in report.rows_excluded.items() if v} == {
-        "TICKER_EXCLUDED": 576, "LONG_HISTORY_EXCLUDED": 1152, "SERIE_NONE_EXCLUDED": 81112}
-    assert Counter(p["role"] for p in props) == {"champion": 4676, "challenger": 9216, "benchmark": 4676}
-    assert len(rows.models) == 94 and sum(m["props"]["is_baseline_model"] for m in rows.models) == 18
+    # exclusiones recalculadas desde el DataFrame, en el mismo orden que el módulo: alcance → LONG_HISTORY → serie nula
+    f = analysis.forecasts
+    en_alcance = f["ticker"].isin(scope.tickers_for("volatility"))
+    long_hist = f["role"] == gv.ROLE_LONG_HISTORY
+    assert {k: v for k, v in report.rows_excluded.items() if v} == {k: v for k, v in {
+        "TICKER_EXCLUDED": int((~en_alcance).sum()),
+        "LONG_HISTORY_EXCLUDED": int((en_alcance & long_hist).sum()),
+        "SERIE_NONE_EXCLUDED": int((en_alcance & ~long_hist & f["serie"].isna()).sum())}.items() if v}
+    roles = Counter(p["role"] for p in props)
+    assert roles == Counter(expected["serie"].map(_rol_esperado))
+    assert roles["champion"] == roles["benchmark"]                           # un EWMA por (ticker, origen, h)
+    assert {m["model_id"] for m in rows.models} == {p["model_id"] for p in props}    # sin modelos huérfanos
+    assert sum(m["props"]["is_baseline_model"] for m in rows.models) == len(
+        {p["model_id"] for p in props if p["is_baseline_model"]})
     assert sum(report.expected.values()) == len(props)
     assert len({p["id"] for p in props}) == len(props)                       # h separa los ids
 
 
-def test_tickers(built):
+def test_tickers(analysis, built, scope):
     rows, report = built
     tickers = Counter(p["ticker"] for p in rows.forecast_props())
-    assert len(tickers) == 16 and tickers["LLY"] == 96 and "BTC-USD" not in tickers
+    expected = _in_scope_expected(analysis, scope)
+    assert set(tickers) == set(scope.tickers_for("volatility")) and "BTC-USD" not in tickers
+    assert tickers == Counter(expected["ticker"])
     assert [i.ticker for i in report.issues if i.code == "TICKER_EXCLUDED"] == ["BTC-USD"]
 
 
-def test_cuatro_campeones_por_origen(built):
+def _origenes_campeon(analysis, scope) -> int:
+    e = _in_scope_expected(analysis, scope)
+    return len(e.loc[e["serie"] == gv.SERIES_CHAMP, ["ticker", "forecast_origin"]].drop_duplicates())
+
+
+def test_cuatro_campeones_por_origen(analysis, built, scope):
     rows, _ = built
     hs = defaultdict(list)
     for p in rows.forecast_props():
         if p["role"] == "champion":
             hs[(p["ticker"], p["made_on"])].append(p["horizon_sessions"])
-    assert all(sorted(v) == [1, 5, 10, 20] for v in hs.values())
-    assert len(hs) == 1169
+    assert all(sorted(v) == [1, 5, 10, 20] for v in hs.values())             # invariante: 4 campeones por origen
+    assert len(hs) == _origenes_campeon(analysis, scope) > 0
 
 
-def test_assetday_canonico_compartible(built, calendario):
+def test_assetday_canonico_compartible(analysis, built, calendario, scope):
     rows, _ = built
     for p in rows.forecast_props():
         assert p["target_date"] == calendario.next_session(p["made_on"])           # mismo destino que ML/Markov
     keys = [d["key"] for d in rows.assetdays]
-    assert len(keys) == len(set(keys)) == 1169
+    assert len(keys) == len(set(keys)) == _origenes_campeon(analysis, scope)     # un AssetDay por (ticker, origen)
     assert {s["assetday_key"] for s in rows.structure} == set(keys)
 
 
@@ -314,9 +337,10 @@ def test_aristas_y_self_loops(built):
     by_id = {p["id"]: p for p in rows.forecast_props()}
     loops = [e for e in rows.edges if e["from_id"] == e["to_id"]]
     champs_ewma = [p for p in by_id.values() if p["role"] == "champion" and p["model"] == EWMA]
-    assert len(loops) == len(champs_ewma) == 0                       # medido el 2026-12-24: ningún campeón EWMA
+    assert len(loops) == len(champs_ewma)                            # self-loop ⇔ campeón EWMA (al 2026-12-24: 0)
     assert all(e["props"]["outcome_reason"] == "CHAMPION_IS_BENCHMARK" for e in loops)
-    assert len(rows.edges) == 4676 + 9216 == 13892
+    roles = Counter(p["role"] for p in by_id.values())
+    assert len(rows.edges) == roles["champion"] + roles["challenger"]           # una arista por campeón y retador
     for e in rows.edges:
         f, b = by_id[e["from_id"]], by_id[e["to_id"]]
         assert b["model"] == EWMA and b["role"] in ("benchmark", "champion")
@@ -325,10 +349,12 @@ def test_aristas_y_self_loops(built):
             assert e["props"]["outcome"] == "PENDING"
 
 
-def test_retadores_ewma_son_baseline(built):
+def test_retadores_ewma_son_baseline(analysis, built, scope):
     rows, _ = built
     chal_ewma = [p for p in rows.forecast_props() if p["role"] == "challenger" and p["model"] == EWMA]
-    assert len(chal_ewma) == 212 and all(p["is_baseline_model"] for p in chal_ewma)
+    e = _in_scope_expected(analysis, scope)
+    assert len(chal_ewma) == int((e["serie"].isin(gv.SERIES_CHALLENGERS) & (e["model"] == EWMA)).sum())
+    assert all(p["is_baseline_model"] for p in chal_ewma)
 
 
 def test_return_log_vol_solo_fuente_propia(analysis, built):
@@ -337,7 +363,8 @@ def test_return_log_vol_solo_fuente_propia(analysis, built):
     own = {(t, d.date()): v for t, d, v, s in zip(r["ticker"], r["date"], r["ret"], r["source"])
            if s == "volatility.forecast_history"}
     with_ret = [d for d in rows.assetdays if "return_log_vol" in d["props"]]
-    assert len(with_ret) == 719
+    # todo AssetDay con retorno de la fuente propia lo lleva, y ninguno más
+    assert len(with_ret) == sum((d["ticker"], d["props"]["target_date"]) in own for d in rows.assetdays) > 0
     for d in with_ret:
         assert d["props"]["return_log_vol"] == own[(d["ticker"], d["props"]["target_date"])]
     markov_only = {"BAP", "EPU", "NVDA", "QQQ", "SPY"}
@@ -484,7 +511,7 @@ def test_carga_real_en_neo4j(neo4j_driver, analysis, built, calendario, scope):
                 _scalar(neo4j_driver, db, "MATCH (d:AssetDay) RETURN count(d)"))
 
     antes = conteos()
-    assert antes == (18568, 94, 13892, 1169)
+    assert antes == (len(rows.forecasts), len(rows.models), len(rows.edges), len(rows.assetdays))
     n_loops = sum(e["from_id"] == e["to_id"] for e in rows.edges)
     assert _scalar(neo4j_driver, db, """
         MATCH (f:VolatilityForecast)-[e:EVALUATED_AGAINST]->(f)
